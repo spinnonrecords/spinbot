@@ -248,19 +248,22 @@ def diff_store(store: Store, old: dict | None, products: list[dict]) -> tuple[di
         url = f"{store.base}/products/{cur['handle']}"
         prev = old.get(pid)
         in_stock = [v for v in cur["variants"].values() if v["available"]]
+        buy = [(vid, v["title"]) for vid, v in cur["variants"].items() if v["available"]]
         if prev is None:
             events.append({"kind": "new", "store": store.name, "title": cur["title"],
                            "handle": cur["handle"],
-                           "url": url, "in_stock": bool(in_stock),
+                           "url": url, "in_stock": bool(in_stock), "buy": buy,
                            "price": (in_stock or list(cur["variants"].values()) or [{}])[0].get("price"),
                            "text": " ".join([cur["title"], cur["vendor"], *cur["tags"]])})
             continue
-        restocked = [v for vid, v in cur["variants"].items()
-                     if v["available"] and not prev["variants"].get(vid, {}).get("available", False)]
+        restocked_ids = [vid for vid, v in cur["variants"].items()
+                         if v["available"] and not prev["variants"].get(vid, {}).get("available", False)]
+        restocked = [cur["variants"][vid] for vid in restocked_ids]
         if restocked:
             events.append({"kind": "restock", "store": store.name, "title": cur["title"],
                            "handle": cur["handle"],
                            "url": url, "in_stock": True, "price": restocked[0]["price"],
+                           "buy": [(vid, cur["variants"][vid]["title"]) for vid in restocked_ids],
                            "variants": [v["title"] for v in restocked],
                            "text": " ".join([cur["title"], cur["vendor"], *cur["tags"]])})
     return new, events
@@ -277,6 +280,17 @@ def format_alert(e: dict) -> str:
         lines.append("Variants: " + ", ".join(e["variants"]))
     lines.append(e["url"])
     return "\n".join(lines)
+
+
+def buy_buttons(e: dict, base: str) -> list[list[dict]]:
+    """One-tap buttons: a Shopify cart link (/cart/VARIANT:1) opens checkout with
+    the item already in the cart. The person still completes the purchase."""
+    rows = []
+    for vid, title in (e.get("buy") or [])[:4]:
+        label = "⚡ קנה עכשיו" if title in ("", "Default Title") else f"⚡ קנה: {title}"[:60]
+        rows.append([{"text": label, "url": f"{base}/cart/{vid}:1"}])
+    rows.append([{"text": "🛒 לדף המוצר", "url": e["url"]}])
+    return rows
 
 
 def load_dotenv(path: Path) -> None:
@@ -315,7 +329,8 @@ class Notifier:
             ch.append(f"email ({len(self.mail_to)} address)")
         return ", ".join(ch)
 
-    def send(self, text: str, subject: str = "SpinBot alert") -> None:
+    def send(self, text: str, subject: str = "SpinBot alert",
+             buttons: list[list[dict]] | None = None) -> None:
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
         block = f"[{stamp}]\n{text}\n"
         print(block, flush=True)
@@ -323,14 +338,16 @@ class Notifier:
             fh.write(block + "\n")
         if self.tg_token and self.tg_chats:
             for chat in self.tg_chats:
-                self._telegram(chat, text)
+                self._telegram(chat, text, buttons)
         if self.smtp_host and self.mail_to:
             self._email(subject, text)
 
-    def _telegram(self, chat: str, text: str) -> None:
+    def _telegram(self, chat: str, text: str, buttons: list[list[dict]] | None = None) -> None:
         url = f"{self.tg_api}/bot{self.tg_token}/sendMessage"
-        data = urllib.parse.urlencode({"chat_id": chat, "text": text,
-                                       "disable_web_page_preview": "false"}).encode()
+        fields = {"chat_id": chat, "text": text, "disable_web_page_preview": "false"}
+        if buttons:
+            fields["reply_markup"] = json.dumps({"inline_keyboard": buttons})
+        data = urllib.parse.urlencode(fields).encode()
         for attempt in range(3):
             try:
                 with urllib.request.urlopen(url, data=data, timeout=20) as r:
@@ -427,7 +444,8 @@ def run_pass(cfg: Config, fetcher: Fetcher, state: dict, notifier: Notifier) -> 
                     log.info("paused, not sending: %s", e["title"])
                     continue
                 kind = "Back in stock" if e["kind"] == "restock" else "New"
-                notifier.send(format_alert(e), subject=f"{kind}: {e['title']} ({e['store']})")
+                notifier.send(format_alert(e), subject=f"{kind}: {e['title']} ({e['store']})",
+                              buttons=buy_buttons(e, store.base))
                 sent += 1
     return sent
 
