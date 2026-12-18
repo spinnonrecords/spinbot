@@ -56,6 +56,7 @@ class Store:
     exclude: list[str] = field(default_factory=list)
     max_price: float | None = None
     watch: list[str] = field(default_factory=list)   # product handles always alerted
+    only_watched: bool = False                        # alert only on watched products
 
     @property
     def base(self) -> str:
@@ -74,6 +75,7 @@ class Config:
     alert_restocks: bool
     max_price: float | None
     stores: list[Store]
+    paused: bool = False
 
 
 def load_config(path: Path) -> Config:
@@ -101,6 +103,44 @@ def load_config(path: Path) -> Config:
         max_price=g.get("max_price"),
         stores=stores,
     )
+
+
+def load_remote_config(url: str, key: str) -> Config:
+    """Settings managed from the Telegram menu (SpinBot control Worker)."""
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}",
+                                               "User-Agent": DEFAULT_UA})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        raw = json.loads(r.read())
+    watch_by_host: dict[str, list[str]] = {}
+    for w in raw.get("watch", []):
+        u = urlsplit(w["url"])
+        watch_by_host.setdefault(u.netloc, []).append(u.path.rstrip("/").rsplit("/", 1)[-1])
+    stores = [Store(name=s.get("name") or s["url"], url=s["url"],
+                    watch=watch_by_host.get(urlsplit(s["url"]).netloc, []),
+                    only_watched=bool(s.get("onlyWatched")))
+              for s in raw.get("stores", []) if s.get("enabled", True)]
+    return Config(
+        interval_sec=MIN_INTERVAL_SEC * 3 // 2,
+        request_delay_sec=3.0,
+        user_agent=DEFAULT_UA,
+        keywords=raw.get("keywords", []),
+        exclude=raw.get("exclude", []),
+        alert_new_products=raw.get("alertNew", True),
+        alert_restocks=raw.get("alertRestock", True),
+        max_price=raw.get("maxPrice"),
+        stores=stores,
+        paused=bool(raw.get("paused")),
+    )
+
+
+def get_config(path: Path) -> Config:
+    url, key = os.environ.get("SPINBOT_CONFIG_URL", ""), os.environ.get("SPINBOT_CONFIG_KEY", "")
+    if url and key:
+        try:
+            return load_remote_config(url, key)
+        except Exception as e:
+            log.warning("Telegram-menu settings unavailable (%s); using %s", e, path.name)
+    return load_config(path)
 
 
 # ---------------------------------------------------------------- http
@@ -379,8 +419,13 @@ def run_pass(cfg: Config, fetcher: Fetcher, state: dict, notifier: Notifier) -> 
             if e["kind"] == "restock" and not cfg.alert_restocks:
                 continue
             watched = e["handle"] in store.watch
+            if store.only_watched and not watched:
+                continue
             limit = store.max_price if store.max_price is not None else cfg.max_price
             if watched or (matches(e["text"], inc, exc) and price_ok(e.get("price"), limit)):
+                if cfg.paused:
+                    log.info("paused, not sending: %s", e["title"])
+                    continue
                 kind = "Back in stock" if e["kind"] == "restock" else "New"
                 notifier.send(format_alert(e), subject=f"{kind}: {e['title']} ({e['store']})")
                 sent += 1
@@ -409,7 +454,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.telegram_chat_id:
         return telegram_chat_ids(os.environ.get("TELEGRAM_BOT_TOKEN", ""))
 
-    cfg = load_config(a.config)
+    cfg = get_config(a.config)
     fetcher = Fetcher(cfg.user_agent, cfg.request_delay_sec)
     notifier = Notifier(a.alerts_log)
     if a.test_alert:
@@ -421,6 +466,8 @@ def main(argv: list[str] | None = None) -> int:
              len(cfg.stores), cfg.interval_sec // 60, cfg.user_agent, notifier.describe())
 
     while True:
+        if os.environ.get("SPINBOT_CONFIG_URL"):
+            cfg = get_config(a.config)   # pick up changes made in the Telegram menu
         try:
             run_pass(cfg, fetcher, state, notifier)
         except Exception:

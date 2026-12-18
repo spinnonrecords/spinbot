@@ -6,3 +6,6 @@ __pycache__/
 cloudflare-test-key.txt
 cloudflare/node_modules/
 cloudflare/.wrangler/
+oracle_key
+oracle_key.pub
+control-secrets.txt
