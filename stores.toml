@@ -1,0 +1,38 @@
+# SpinBot settings. Edit freely; restart the bot after changes.
+
+[settings]
+interval_minutes = 3          # minimum 2
+request_delay_seconds = 3     # pause between requests (minimum 2)
+contact = ""                  # optional: an email stores can reach you at, added to the User-Agent
+alert_new_products = true     # a new product appears in the store
+alert_restocks = true         # a sold-out product (or one size/color) becomes available
+
+# Filters, case-insensitive, matched against the title, artist/vendor and tags.
+# keywords empty = alert on everything that isn't excluded.
+keywords = []
+exclude = ["gift card"]
+# max_price = 60              # skip alerts above this price (store currency)
+
+# One [[store]] block per store.
+# Per-store options (all optional):
+#   keywords  = [...]   replaces the global keywords for this store
+#   exclude   = [...]   added to the global exclude list
+#   max_price = 50      replaces the global max_price
+#   watch     = ["https://store.com/products/some-lp"]  always alert on these, ignoring filters
+
+[[store]]
+name = "Third Man Records"
+url = "https://thirdmanrecords.com"
+
+[[store]]
+name = "Blood Records"
+url = "https://blood-records.co.uk"
+
+[[store]]
+name = "Olivia Rodrigo Store"
+url = "https://store.oliviarodrigo.com"
+# keywords = ["vinyl", "lp"]
+
+[[store]]
+name = "ALC Records"
+url = "https://alcrecords.com"

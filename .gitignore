@@ -1,0 +1,8 @@
+.env
+state.json
+state.tmp
+alerts.log
+__pycache__/
+cloudflare-test-key.txt
+cloudflare/node_modules/
+cloudflare/.wrangler/

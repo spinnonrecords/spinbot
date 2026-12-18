@@ -1,0 +1,16 @@
+name = "spinbot"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# Runs every minute; each run checks the next store in the list (see storesPerRun).
+[triggers]
+crons = []   # paused 2026-12-18; restore ["* * * * *"] to resume
+
+# Create with: npx wrangler kv namespace create STATE   and paste the id here.
+[[kv_namespaces]]
+binding = "STATE"
+id = "97f238b84f1a4ec89180b2f48696945f"
+
+[observability]
+enabled = true
